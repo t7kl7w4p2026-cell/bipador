@@ -159,7 +159,8 @@ svg{flex:none}
       <button id="undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12h-2" transform="translate(0 -6)"/></svg>Desfazer</button>
     </div>
     <form id="ask" autocomplete="off">
-      <input id="askName" placeholder="Nome do produto (ex.: Dipirona 500mg 10 comp.)" enterkeyhint="done">
+      <input id="askName" placeholder="Nome do produto (ex.: Losartana 50mg 30 comp.)" enterkeyhint="done">
+      <div class="seg gsel" id="gsel" role="group" aria-label="Lista"><button type="button" data-g="gen" aria-pressed="true">Genérico</button><button type="button" data-g="az" aria-pressed="false">AZ</button></div>
       <div class="row"><button type="submit" class="btnMain" style="flex:2">Salvar nome</button><button type="button" id="askCancel" style="flex:1">Depois</button></div>
     </form>
   </div>
@@ -180,6 +181,11 @@ svg{flex:none}
 .seg{display:flex;background:var(--soft);border-radius:12px;padding:3px}
 .seg button{min-height:36px;background:transparent;border-radius:10px;font-weight:600;font-size:14px;color:var(--mut)}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.gtabs{display:flex;gap:8px;margin-bottom:10px}
+.gtabs button{flex:1;min-height:48px;border-radius:14px;background:var(--card);box-shadow:var(--sh);font-size:16px;color:var(--mut)}
+.gtabs button span{font-weight:600;font-size:13px;opacity:.75}
+.gtabs button[aria-pressed=true]{background:var(--brand);color:#fff}
+.gsel{width:100%}.gsel button{flex:1;min-height:44px}
 .az{display:flex;gap:4px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
 .az::-webkit-scrollbar{display:none}
 .az a{flex:none;min-width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:var(--card);color:var(--brand2);text-decoration:none;font-weight:800;font-size:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
@@ -205,6 +211,7 @@ h2.l+.it{border-top:0}
   <div class="secH"><h2>Produtos</h2>
     <div class="seg" role="group" aria-label="Mostrar"><button id="vB" aria-pressed="true">Bipados</button><button id="vT" aria-pressed="false">Todos</button></div>
   </div>
+  <div class="gtabs" id="gtabs" role="group" aria-label="Lista"></div>
   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="q" type="search" placeholder="Buscar por nome ou código"></label>
   <nav class="az" id="az" aria-label="Ir para a letra"></nav>
   <div id="items"></div>
@@ -239,8 +246,8 @@ h2.l+.it{border-top:0}
   </div>
   <div class="box">
     <h3><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 14v6h14v-6"/></svg></span>Importar nomes</h3>
-    <p>Cole linhas com código e nome, ou escolha uma planilha .csv (por exemplo, uma baixada deste app com os nomes preenchidos). As quantidades contadas aqui são mantidas.</p>
-    <textarea id="imp" placeholder="7891234567890;Dipirona Sódica 500mg 10 comp."></textarea>
+    <p>Cole linhas com código, nome e grupo (Genérico ou AZ), ou escolha uma planilha .csv, como uma baixada deste app. As quantidades contadas aqui são mantidas.</p>
+    <textarea id="imp" placeholder="7891234567890;Losartana 50mg 30 comp;Genérico"></textarea>
     <div class="grid2" style="margin-top:10px">
       <button id="impGo" class="btnMain" style="background:var(--brand);color:#fff">Importar</button>
       <label class="fileBtn" for="impFile">Escolher arquivo</label>
@@ -287,6 +294,11 @@ function cmpNome(x,y){
   const a=sortKey(x),b=sortKey(y);
   return col.compare(a.base,b.base)||(a.unit-b.unit)||(a.dose-b.dose)||(a.count-b.count)||col.compare(x,y);
 }
+/* ---------- grupos: Genéricos e AZ ---------- */
+const GN={gen:'Genéricos',az:'AZ','':'Sem grupo'},GORD={gen:0,az:1,'':2};
+const gOf=p=>p&&(p.g==='gen'||p.g==='az')?p.g:'';
+function parseG(v){const t=strip(String(v||'').toLowerCase()).trim();if(!t||t.length>14)return '';if(/^gen/.test(t)||t==='g')return 'gen';if(/^(az|a-z|a z|a.z|ref|referencia|marca|similar|etico|etica)$/.test(t))return 'az';return ''}
+let grp='gen',askG='gen';try{const v=localStorage.getItem('bipador.grp');if(v==='gen'||v==='az'||v==='')grp=v}catch(e){}
 /* ---------- guardar ---------- */
 try{map=new Map(Object.entries(JSON.parse(localStorage.getItem(LS)||'{}')))}catch(e){}
 let sT=0,rT=0;
@@ -355,8 +367,8 @@ function scan(raw){
   if(mode==='find'){locate(code);return}
   const p=map.get(code);last=code;undoInfo={code,prev:p?{...p}:null};
   const qtd=(p?.qtd|0)+1;
-  put(code,{nome:p?.nome||'',qtd,t:Date.now()});beep();
-  if(p?.nome){show(code,p.nome,qtd+(qtd>1?' unidades contadas':' unidade contada'),'',1)}
+  put(code,{...p,nome:p?.nome||'',qtd,t:Date.now()});beep();
+  if(p?.nome){show(code,p.nome,(gOf(p)?GN[gOf(p)]+' · ':'')+qtd+(qtd>1?' unidades contadas':' unidade contada'),'',1)}
   else{show(code,'Produto sem nome',(qtd>1?qtd+' unidades contadas. ':'Contado: 1 unidade. ')+'Digite o nome agora ou depois, pela lista.','new','name');lookup(code)}
   flash(code);
 }
@@ -383,21 +395,23 @@ async function lookup(code){
 function askName(code){
   pending=code;$('acts').hidden=true;
   $('cK').textContent=code;$('cN').textContent=map.get(code)?.nome?'Corrigir nome':'Nome do produto';$('cQ').textContent='';
-  $('askName').value=map.get(code)?.nome||'';$('card').className='card new';$('ask').classList.add('on');$('askName').focus();
+  $('askName').value=map.get(code)?.nome||'';setAskG(gOf(map.get(code))||grp||'gen');$('card').className='card new';$('ask').classList.add('on');$('askName').focus();
 }
 function closeAsk(){pending=null;$('ask').classList.remove('on')}
 $('nameBtn').addEventListener('click',()=>{if(last)askName(last)});
 $('ask').addEventListener('submit',e=>{
   e.preventDefault();if(!pending)return;const nome=$('askName').value.trim().replace(/\s+/g,' ').slice(0,160);if(!nome){$('askName').focus();return}
-  const code=pending,p=map.get(code)||{qtd:0};put(code,{nome,qtd:p.qtd|0,t:Date.now()});closeAsk();$('askName').blur();last=code;
-  show(code,nome,'Nome salvo · '+(p.qtd|0)+((p.qtd|0)===1?' unidade':' unidades'),'',1);flash(code);
+  const code=pending,p=map.get(code)||{qtd:0};put(code,{nome,qtd:p.qtd|0,t:Date.now(),g:askG});closeAsk();$('askName').blur();last=code;
+  show(code,nome,GN[askG]+' · nome salvo · '+(p.qtd|0)+((p.qtd|0)===1?' unidade':' unidades'),'',1);flash(code);
 });
+function setAskG(g){askG=g==='az'?'az':'gen';for(const b of document.querySelectorAll('#gsel button'))b.setAttribute('aria-pressed',b.dataset.g===askG)}
+$('gsel').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setAskG(b.dataset.g)});
 $('askCancel').addEventListener('click',()=>{closeAsk();$('askName').blur();show('Pronto','Pode continuar bipando','O produto fica em "Sem nome" no topo da lista.','idlecard')});
 
 /* ---------- lista ---------- */
 function rows(){
   const q=strip($('q').value.trim().toLowerCase());
-  let a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0,web:p.web}));
+  let a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0,web:p.web,g:gOf(p)})).filter(r=>r.g===grp);
   if(view==='B')a=a.filter(r=>r.qtd>0);
   if(q)a=a.filter(r=>r.code.includes(q)||strip(r.nome.toLowerCase()).includes(q));
   return a.sort((x,y)=>(!!x.nome-!!y.nome)||cmpNome(x.nome,y.nome)||col.compare(x.code,y.code));
@@ -405,9 +419,12 @@ function rows(){
 function render(){
   let it=0,un=0;for(const p of map.values())if((p.qtd|0)>0){it++;un+=p.qtd|0}
   $('sItens').textContent=it.toLocaleString('pt-BR');$('sUn').textContent=un.toLocaleString('pt-BR');
+  const cnt={gen:0,az:0,'':0};for(const p of map.values())if(view==='T'||(p.qtd|0)>0)cnt[gOf(p)]++;
+  if(grp===''&&!cnt[''])grp='gen';
+  $('gtabs').innerHTML=['gen','az',''].filter(g=>g||cnt['']).map(g=>`<button data-g="${g}" aria-pressed="${g===grp}">${GN[g]} <span>${cnt[g].toLocaleString('pt-BR')}</span></button>`).join('');
   const a=rows(),LIM=600,has=new Set(a.filter(r=>r.nome).map(r=>letter(r.nome)));
   $('az').innerHTML=(a.some(r=>!r.nome)?'<a href="#" data-l="sem">?</a>':'')+[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'].map(l=>`<a href="#" data-l="${l}" class="${has.has(l)?'':'off'}">${l}</a>`).join('');
-  if(!a.length){$('items').innerHTML=`<p class="empty">${map.size?'Nada encontrado.':'Nenhum produto ainda. Abra a câmera e bipe o primeiro.'}</p>`;return}
+  if(!a.length){$('items').innerHTML=`<p class="empty">${map.size?'Nada nesta lista.':'Nenhum produto ainda. Abra a câmera e bipe o primeiro.'}</p>`;return}
   let h='',cur=null;
   for(const r of a.slice(0,LIM)){
     const l=r.nome?letter(r.nome):'sem';
@@ -425,6 +442,7 @@ $('items').addEventListener('click',e=>{
 });
 $('az').addEventListener('click',e=>{const a=e.target.closest('a');if(!a)return;e.preventDefault();$('L-'+a.dataset.l)?.scrollIntoView({block:'start',behavior:'smooth'})});
 $('q').addEventListener('input',render);
+$('gtabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;grp=b.dataset.g;try{localStorage.setItem('bipador.grp',grp)}catch(err){}render()});
 for(const [id,v] of [['vB','B'],['vT','T']])$(id).addEventListener('click',()=>{view=v;$('vB').setAttribute('aria-pressed',v==='B');$('vT').setAttribute('aria-pressed',v==='T');render()});
 
 /* ---------- planilha ---------- */
@@ -432,8 +450,8 @@ function note(t,bad){$('msg').textContent=t;$('msg').style.color=bad?'var(--red)
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function csvFile(){
   const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
-  const a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0})).filter(r=>view==='T'||r.qtd>0).sort((x,y)=>(!!y.nome-!!x.nome)||cmpNome(x.nome,y.nome));
-  const text='\ufeffNome;Código;Quantidade\r\n'+a.map(r=>[q(r.nome),'"=""'+r.code+'"""',r.qtd].join(';')).join('\r\n');
+  const a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0,g:gOf(p)})).filter(r=>view==='T'||r.qtd>0).sort((x,y)=>(GORD[x.g]-GORD[y.g])||(!!y.nome-!!x.nome)||cmpNome(x.nome,y.nome));
+  const text='\ufeffGrupo;Nome;Código;Quantidade\r\n'+a.map(r=>[q(GN[r.g]),q(r.nome),'"=""'+r.code+'"""',r.qtd].join(';')).join('\r\n');
   return {n:a.length,file:new File([text],`contagem-${today()}.csv`,{type:'text/csv'})};
 }
 $('dl').addEventListener('click',()=>{
@@ -445,7 +463,7 @@ try{if(navigator.canShare?.({files:[new File(['x'],'x.csv',{type:'text/csv'})]})
 $('share').addEventListener('click',async()=>{const {n,file}=csvFile();if(!n){note('A lista está vazia.',1);return}try{await navigator.share({files:[file],title:'Contagem '+today()});note('Planilha enviada.')}catch(e){}});
 $('cp').addEventListener('click',async()=>{
   const a=rows();if(!a.length){note('A lista está vazia.',1);return}
-  const t='Nome\tCódigo\tQuantidade\n'+a.map(r=>[r.nome,r.code,r.qtd].join('\t')).join('\n');
+  const t=GN[grp]+'\nNome\tCódigo\tQuantidade\n'+a.map(r=>[r.nome,r.code,r.qtd].join('\t')).join('\n');
   try{await navigator.clipboard.writeText(t);note(`${a.length} produtos copiados. Cole no Excel ou no Google Planilhas.`)}catch(e){note('Não consegui copiar neste aparelho.',1)}
 });
 let zArm=0;
@@ -462,14 +480,15 @@ function parse(txt){
     if(cells.length<2)continue;
     const k=cells.map(s=>s.replace(/[="'\s]/g,''));
     const i=k.findIndex(s=>/^\d{6,14}$/.test(s));if(i<0)continue;
-    const nome=cells.filter((s,j)=>j!==i&&/[A-Za-zÀ-ú]/.test(s)).sort((a,b)=>b.length-a.length)[0];
-    if(nome)out.push([clean(k[i]),nome.replace(/\s+/g,' ').slice(0,160)]);
+    const gi=cells.findIndex((s,j)=>j!==i&&parseG(s));const g=gi<0?'':parseG(cells[gi]);
+    const nome=cells.filter((s,j)=>j!==i&&j!==gi&&/[A-Za-zÀ-ú]/.test(s)).sort((a,b)=>b.length-a.length)[0];
+    if(nome)out.push([clean(k[i]),nome.replace(/\s+/g,' ').slice(0,160),g]);
   }
   return out;
 }
 function importar(txt){
   const a=parse(txt);if(!a.length){note('Não achei linhas com código e nome.',1);return}
-  for(const [c,n] of a){const p=map.get(c);map.set(c,{nome:n,qtd:p?.qtd|0,t:p?.t||Date.now()})}
+  for(const [c,n,g] of a){const p=map.get(c);map.set(c,{nome:n,qtd:p?.qtd|0,t:p?.t||Date.now(),g:g||gOf(p)})}
   save();render();$('imp').value='';note(`${a.length.toLocaleString('pt-BR')} nomes importados.`);
 }
 $('impGo').addEventListener('click',()=>importar($('imp').value));
@@ -477,19 +496,37 @@ $('impFile').addEventListener('change',async e=>{const f=e.target.files[0];e.tar
 
 /* ---------- localizar ---------- */
 function locate(code){
-  last=code;
-  const a=[...map].filter(([,p])=>p.nome).map(([c,p])=>({c,nome:p.nome})).sort((x,y)=>cmpNome(x.nome,y.nome)||col.compare(x.c,y.c));
+  last=code;const g=gOf(map.get(code));
+  const a=[...map].filter(([,p])=>p.nome&&gOf(p)===g).map(([c,p])=>({c,nome:p.nome})).sort((x,y)=>cmpNome(x.nome,y.nome)||col.compare(x.c,y.c));
   const i=a.findIndex(r=>r.c===code);
   if(i<0){beep(false);show(code,map.has(code)?'Produto sem nome':'Não está na planilha',map.has(code)?'Dê um nome a ele para saber onde fica.':'Esse código ainda não foi bipado nem importado.','new','name');return}
   beep();
   const near=[];for(let j=i-2;j<=i+2;j++)near.push(j<0||j>=a.length?null:{...a[j],me:j===i});
   const prev=a[i-1]?.nome,next=a[i+1]?.nome;
-  show('Posição '+(i+1)+' de '+a.length,a[i].nome,prev&&next?'Fica entre '+prev+' e '+next+'.':prev?'É o último da lista, depois de '+prev+'.':next?'É o primeiro da lista, antes de '+next+'.':'É o único produto com nome.','find');
+  show(GN[g]+' · posição '+(i+1)+' de '+a.length,a[i].nome,prev&&next?'Fica entre '+prev+' e '+next+'.':prev?'É o último da lista, depois de '+prev+'.':next?'É o primeiro da lista, antes de '+next+'.':'É o único produto com nome.','find');
   $('near').innerHTML=near.map(r=>r?`<li class="${r.me?'me':''}"><b>${esc(r.nome)}</b><span>${esc(r.c)}</span></li>`:'<li class="gap">—</li>').join('');
   $('near').hidden=false;
 }
-for(const [id,m] of [['mCount','count'],['mFind','find']])$(id).addEventListener('click',()=>{mode=m;$('mCount').setAttribute('aria-pressed',m==='count');$('mFind').setAttribute('aria-pressed',m==='find');document.body.classList.toggle('finding',m==='find');show(m==='find'?'Modo localizar':'Modo contar',m==='find'?'Bipe um produto para ver onde ele fica':'Cada leitura soma 1 unidade',m==='find'?'Mostra os 2 produtos antes e os 2 depois, em ordem alfabética. Não altera as quantidades.':'Código novo: digite o nome uma vez e ele fica salvo.','idlecard')});
+for(const [id,m] of [['mCount','count'],['mFind','find']])$(id).addEventListener('click',()=>{mode=m;$('mCount').setAttribute('aria-pressed',m==='count');$('mFind').setAttribute('aria-pressed',m==='find');document.body.classList.toggle('finding',m==='find');show(m==='find'?'Modo localizar':'Modo contar',m==='find'?'Bipe um produto para ver onde ele fica':'Cada leitura soma 1 unidade',m==='find'?'Mostra os 2 produtos antes e os 2 depois na lista dele (Genéricos ou AZ). Não altera as quantidades.':'Código novo: digite o nome uma vez e ele fica salvo.','idlecard')});
 
+/* ---------- catálogo publicado junto com o app (catalogo.csv) ---------- */
+async function loadCatalog(){
+  try{
+    const r=await fetch('catalogo.csv',{cache:'no-cache'});if(!r.ok)return;
+    let t;const buf=await r.arrayBuffer();t=new TextDecoder('utf-8').decode(buf);if(t.includes('\ufffd'))t=new TextDecoder('windows-1252').decode(buf);
+    let n=0;
+    for(const [c,nome,g] of parse(t)){
+      const p=map.get(c);
+      if(!p){map.set(c,{nome,qtd:0,g,cat:1});n++;continue}
+      const u={...p};let ch=false;
+      if(!p.nome||(p.cat&&p.nome!==nome)){u.nome=nome;u.cat=1;delete u.web;ch=true}
+      if(g&&(!gOf(p)||p.cat)&&p.g!==g){u.g=g;ch=true}
+      if(ch){map.set(c,u);n++}
+    }
+    if(n){keyCache.clear();save();render()}
+  }catch(e){}
+}
+loadCatalog();
 render();
 }
 </script>
