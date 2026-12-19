@@ -262,6 +262,31 @@ const clean=c=>String(c||'').trim().replace(/[^0-9A-Za-z\-_.]/g,'').slice(0,64);
 const LS='bipador.live.v1';
 let map=new Map(),view='B',last='',pending=null,undoInfo=null,mode='count';
 
+
+/* ---------- ordem: nome, depois dosagem, depois quantidade na caixa ---------- */
+const keyCache=new Map();
+function num(t){t=t.replace(/\s/g,'');if(/^\d{1,3}(\.\d{3})+$/.test(t))t=t.replace(/\./g,'');return parseFloat(t.replace(',','.'))}
+const DOSE=/(\d+(?:[.,]\d+)*)\s*(mcg|µg|ug|mg|g|u\.?\s?i\.?|ui|iu|%)(?![a-zà-ú])/i;
+const COUNT=/(?:\b(?:c\/|cx\.?|caixa|com|c\/\s*)\s*)?(\d+)\s*(comprimidos?|comp\.?|cpr?s?\.?|cps\.?|c[aá]psulas?|caps?\.?|c[aá]ps\.?|dr[aá]geas?|drg\.?|unidades?|und?\.?|sach[eê]s?|envelopes?|ampolas?|amp\.?|ml|gotas|tabletes?|pastilhas?)(?![a-zà-ú])/i;
+function sortKey(name){
+  let k=keyCache.get(name);if(k)return k;
+  const n=String(name||'');let base=n,dose=-1,unit=0,count=-1,rest=n;
+  const d=DOSE.exec(n);
+  if(d){
+    base=n.slice(0,d.index);rest=n.slice(d.index+d[0].length);
+    const u=d[2].toLowerCase().replace(/[.\s]/g,''),v=num(d[1]);
+    if(u==='mcg'||u==='µg'||u==='ug'){dose=v/1000}else if(u==='mg'){dose=v}else if(u==='g'){dose=v*1000}else if(u==='%'){unit=2;dose=v}else{unit=1;dose=v}
+    rest=rest.replace(/^\s*\/\s*(ml|g|gota)\b/i,'');
+  }
+  const c=COUNT.exec(rest)||(!d&&COUNT.exec(n))||/\b(?:c\/|cx\.?|com)\s*(\d+)\b/i.exec(rest);
+  if(c){count=+c[1];if(!d)base=n.slice(0,c.index)}
+  base=base.replace(/[\s\-–,:;(]+$/,'').trim()||n;
+  k={base,unit,dose,count};keyCache.set(name,k);return k;
+}
+function cmpNome(x,y){
+  const a=sortKey(x),b=sortKey(y);
+  return col.compare(a.base,b.base)||(a.unit-b.unit)||(a.dose-b.dose)||(a.count-b.count)||col.compare(x,y);
+}
 /* ---------- guardar ---------- */
 try{map=new Map(Object.entries(JSON.parse(localStorage.getItem(LS)||'{}')))}catch(e){}
 let sT=0,rT=0;
@@ -375,7 +400,7 @@ function rows(){
   let a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0,web:p.web}));
   if(view==='B')a=a.filter(r=>r.qtd>0);
   if(q)a=a.filter(r=>r.code.includes(q)||strip(r.nome.toLowerCase()).includes(q));
-  return a.sort((x,y)=>(!!x.nome-!!y.nome)||col.compare(x.nome,y.nome)||col.compare(x.code,y.code));
+  return a.sort((x,y)=>(!!x.nome-!!y.nome)||cmpNome(x.nome,y.nome)||col.compare(x.code,y.code));
 }
 function render(){
   let it=0,un=0;for(const p of map.values())if((p.qtd|0)>0){it++;un+=p.qtd|0}
@@ -407,7 +432,7 @@ function note(t,bad){$('msg').textContent=t;$('msg').style.color=bad?'var(--red)
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function csvFile(){
   const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
-  const a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0})).filter(r=>view==='T'||r.qtd>0).sort((x,y)=>(!!y.nome-!!x.nome)||col.compare(x.nome,y.nome));
+  const a=[...map].map(([code,p])=>({code,nome:p.nome||'',qtd:p.qtd|0})).filter(r=>view==='T'||r.qtd>0).sort((x,y)=>(!!y.nome-!!x.nome)||cmpNome(x.nome,y.nome));
   const text='\ufeffNome;Código;Quantidade\r\n'+a.map(r=>[q(r.nome),'"=""'+r.code+'"""',r.qtd].join(';')).join('\r\n');
   return {n:a.length,file:new File([text],`contagem-${today()}.csv`,{type:'text/csv'})};
 }
@@ -453,7 +478,7 @@ $('impFile').addEventListener('change',async e=>{const f=e.target.files[0];e.tar
 /* ---------- localizar ---------- */
 function locate(code){
   last=code;
-  const a=[...map].filter(([,p])=>p.nome).map(([c,p])=>({c,nome:p.nome})).sort((x,y)=>col.compare(x.nome,y.nome)||col.compare(x.c,y.c));
+  const a=[...map].filter(([,p])=>p.nome).map(([c,p])=>({c,nome:p.nome})).sort((x,y)=>cmpNome(x.nome,y.nome)||col.compare(x.c,y.c));
   const i=a.findIndex(r=>r.c===code);
   if(i<0){beep(false);show(code,map.has(code)?'Produto sem nome':'Não está na planilha',map.has(code)?'Dê um nome a ele para saber onde fica.':'Esse código ainda não foi bipado nem importado.','new','name');return}
   beep();
