@@ -372,6 +372,14 @@ function scan(raw){
   else{show(code,'Produto sem nome',(qtd>1?qtd+' unidades contadas. ':'Contado: 1 unidade. ')+'Digite o nome agora ou depois, pela lista.','new','name');lookup(code)}
   flash(code);
 }
+/* leitor USB/Bluetooth (funciona como teclado): lê códigos digitados rápido + Enter em qualquer lugar da tela */
+let kb='',kt=0;
+addEventListener('keydown',e=>{
+  const el=document.activeElement,tag=el?.tagName;if(tag==='INPUT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
+  const now=Date.now();if(now-kt>120)kb='';kt=now;
+  if(e.key==='Enter'){if(kb.length>=6){e.preventDefault();scan(kb)}kb='';return}
+  if(e.key.length===1)kb+=e.key;
+});
 $('codeForm').addEventListener('submit',e=>{e.preventDefault();const v=$('code').value;$('code').value='';$('code').blur();scan(v)});
 $('undo').addEventListener('click',()=>{if(!undoInfo)return;const {code,prev}=undoInfo;undoInfo=null;if(prev)put(code,prev);else{map.delete(code);save();later()}show(code,'Leitura desfeita',prev?'Quantidade voltou para '+(prev.qtd|0):'Produto removido da lista.','')});
 
