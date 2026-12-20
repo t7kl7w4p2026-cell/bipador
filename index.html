@@ -283,7 +283,7 @@ function sortKey(name){
     base=n.slice(0,d.index);rest=n.slice(d.index+d[0].length);
     const u=d[2].toLowerCase().replace(/[.\s]/g,''),v=num(d[1]);
     if(u==='mcg'||u==='µg'||u==='ug'){dose=v/1000}else if(u==='mg'){dose=v}else if(u==='g'){dose=v*1000}else if(u==='%'){unit=2;dose=v}else{unit=1;dose=v}
-    rest=rest.replace(/^\s*\/\s*(ml|g|gota)\b/i,'');
+    rest=rest.replace(/^\s*\/\s*(\d+(?:[.,]\d+)?\s*)?(ml|g|gotas?)\b/i,'');
   }
   const c=COUNT.exec(rest)||(!d&&COUNT.exec(n))||/\b(?:c\/|cx\.?|com)\s*(\d+)\b/i.exec(rest);
   if(c){count=+c[1];if(!d)base=n.slice(0,c.index)}
@@ -484,7 +484,7 @@ $('zero').addEventListener('click',()=>{
 function parse(txt){
   const out=[];
   for(const line of txt.split(/\r?\n/)){
-    const cells=line.split(/[;\t]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(s=>s.trim().replace(/^=?"+|"+$/g,'').replace(/""/g,'"').replace(/^'/,''));
+    const cells=line.split(/[;\t]/.test(line)?/[;\t]/:/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(s=>s.trim().replace(/^=?"+|"+$/g,'').replace(/""/g,'"').replace(/^'/,''));
     if(cells.length<2)continue;
     const k=cells.map(s=>s.replace(/[="'\s]/g,''));
     const i=k.findIndex(s=>/^\d{6,14}$/.test(s));if(i<0)continue;
