@@ -2,6 +2,9 @@
  * Bipador – planilha compartilhada
  * Cole este código em: Extensões > Apps Script (na planilha), salve e implante como "App da Web".
  * Abas criadas automaticamente: "Produtos" e "Histórico".
+ *
+ * O script só pode acessar ESTA planilha:
+ * @OnlyCurrentDoc
  */
 const ABA_PRODUTOS = 'Produtos';
 const ABA_HISTORICO = 'Histórico';
@@ -50,6 +53,11 @@ function lerProdutos_(p) {
   return out;
 }
 
+/** Texto vindo do app: sem espaços sobrando e nunca interpretado como fórmula. */
+function texto_(v, max) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().replace(/^[=+\-@']+\s*/, '').slice(0, max);
+}
+
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -82,7 +90,11 @@ function doPost(e) {
     lock.waitLock(25000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const ops = Array.isArray(body.ops) ? body.ops.slice(0, 500) : [];
-    const por = String(body.by || '').slice(0, 40);
+    const por = texto_(body.by, 40);
+    // Reenvio do mesmo lote (a internet caiu antes da resposta): não conta de novo.
+    const lote = String(body.id || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 40);
+    const cache = CacheService.getScriptCache();
+    if (lote && cache.get('lote_' + lote)) return json_({ ok: true, repetido: true, now: Date.now(), items: [] });
     const a = abas_();
     const lista = lerProdutos_(a.p);
     const idx = {};
@@ -102,7 +114,7 @@ function doPost(e) {
       if (!c) return;
       let r = idx[c];
       if (!r) { r = { c: c, n: '', g: '', q: 0, by: por, t: agora }; idx[c] = r; lista.push(r); }
-      const nome = String(o.n || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const nome = texto_(o.n, 160);
       const g = o.g === 'gen' || o.g === 'az' ? o.g : '';
       let acao = '';
       if (o.op === 'upsert') {
@@ -138,6 +150,8 @@ function doPost(e) {
     if (hist.length) {
       a.h.getRange(a.h.getLastRow() + 1, 1, hist.length, CAB_H.length).setValues(hist);
     }
+    SpreadsheetApp.flush();
+    if (lote) cache.put('lote_' + lote, '1', 21600);
     return json_({ ok: true, now: agora, items: Object.keys(mudou).map(function (k) {
       const r = mudou[k]; return { c: r.c, n: r.n, g: r.g, q: r.q, by: r.by, t: r.t };
     }) });

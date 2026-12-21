@@ -45,6 +45,7 @@ function cmpNome(x, y) {
 let items = new Map(Object.entries(LS.get('bp3.items', {})));
 let queue = LS.get('bp3.queue', []);
 let logLocal = LS.get('bp3.log', []);
+let inflight = LS.get('bp3.inflight', null); // lote em envio: {id, n}; o mesmo id é reenviado se a resposta se perder
 const ui = {tab:'scan', mode:'count', grp:LS.get('bp3.grp', 'gen'), show:'B'};
 let last = '', undoInfo = null, sheetCode = null, askG = 'gen';
 
@@ -90,13 +91,16 @@ function queueOp(op) { op.at = Date.now(); queue.push(op); save(); if (cfg.url) 
 async function flush() {
   if (!cfg.url || flushing || !queue.length) return;
   flushing = true; setSync('saving');
-  const batch = queue.slice(0, 200);
+  if (!inflight || inflight.n > queue.length) inflight = {id:Date.now().toString(36) + Math.random().toString(36).slice(2, 10), n:Math.min(200, queue.length)};
+  LS.set('bp3.queue', queue); LS.set('bp3.inflight', inflight);
+  const batch = queue.slice(0, inflight.n);
   try {
-    const r = await fetch(cfg.url, {method:'POST', body:JSON.stringify({by:byName(), ops:batch}), headers:{'Content-Type':'text/plain;charset=utf-8'}, redirect:'follow'});
+    const r = await fetch(cfg.url, {method:'POST', body:JSON.stringify({id:inflight.id, by:byName(), ops:batch}), headers:{'Content-Type':'text/plain;charset=utf-8'}, redirect:'follow'});
     const j = await r.json();
     if (!j || !j.ok) throw new Error(j && j.error || 'erro');
-    queue.splice(0, batch.length); save();
+    queue.splice(0, batch.length); inflight = null; LS.set('bp3.inflight', null); LS.set('bp3.queue', queue);
     applyServer(j.items || []);
+    if (j.repetido) pull(true);
     setSync('ok');
     if (queue.length) { flushing = false; return flush(); }
   } catch (e) {
@@ -117,14 +121,14 @@ async function pull(full) {
 }
 function applyServer(rows) {
   if (!rows.length) return;
-  const pend = new Set(queue.map(o => o.c));
+  const pend = new Set(queue.map(o => o.c)), zeroPend = queue.some(o => o.op === 'zero');
   for (const r of rows) {
     const c = clean(r.c); if (!c) continue;
     const p = items.get(c) || {n:'', g:'', q:0};
     const it = {...p, t:r.t || p.t};
     if (r.n) { if (r.n !== p.n) { it.n = r.n; delete it.web; delete it.cat; keyCache.delete(p.n); } }
     if (r.g === 'gen' || r.g === 'az') it.g = r.g;
-    if (!pend.has(c)) it.q = r.q | 0;
+    if (!pend.has(c) && !zeroPend) it.q = r.q | 0;
     items.set(c, it);
   }
   changed();
