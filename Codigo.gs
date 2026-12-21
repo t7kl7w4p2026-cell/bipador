@@ -1,0 +1,170 @@
+/**
+ * Bipador – planilha compartilhada
+ * Cole este código em: Extensões > Apps Script (na planilha), salve e implante como "App da Web".
+ * Abas criadas automaticamente: "Produtos" e "Histórico".
+ */
+const ABA_PRODUTOS = 'Produtos';
+const ABA_HISTORICO = 'Histórico';
+const CAB_P = ['Código', 'Nome', 'Grupo', 'Quantidade', 'Atualizado em', 'Por', 'ts'];
+const CAB_H = ['Data e hora', 'Código', 'Nome', 'Grupo', 'Ação', 'Quantidade', 'Por'];
+const GRUPO_TXT = { gen: 'Genérico', az: 'AZ' };
+
+function abas_() {
+  const ss = SpreadsheetApp.getActive();
+  let p = ss.getSheetByName(ABA_PRODUTOS);
+  if (!p) {
+    p = ss.insertSheet(ABA_PRODUTOS);
+    p.getRange(1, 1, 1, CAB_P.length).setValues([CAB_P]).setFontWeight('bold');
+    p.setFrozenRows(1);
+    p.getRange('A:A').setNumberFormat('@');
+    p.hideColumns(7);
+  }
+  let h = ss.getSheetByName(ABA_HISTORICO);
+  if (!h) {
+    h = ss.insertSheet(ABA_HISTORICO);
+    h.getRange(1, 1, 1, CAB_H.length).setValues([CAB_H]).setFontWeight('bold');
+    h.setFrozenRows(1);
+    h.getRange('B:B').setNumberFormat('@');
+  }
+  return { p: p, h: h };
+}
+
+function grupo_(v) {
+  const s = String(v || '').toLowerCase();
+  if (s.indexOf('gen') === 0) return 'gen';
+  if (s.indexOf('az') === 0 || s.indexOf('a-z') === 0) return 'az';
+  return '';
+}
+
+function lerProdutos_(p) {
+  const n = p.getLastRow();
+  if (n < 2) return [];
+  const v = p.getRange(2, 1, n - 1, CAB_P.length).getValues();
+  const out = [];
+  for (let i = 0; i < v.length; i++) {
+    const r = v[i];
+    const c = String(r[0] || '').trim();
+    if (!c) continue;
+    out.push({ c: c, n: String(r[1] || ''), g: grupo_(r[2]), q: Number(r[3]) || 0, by: String(r[5] || ''), t: Number(r[6]) || 0 });
+  }
+  return out;
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  try {
+    const prm = (e && e.parameter) || {};
+    const a = abas_();
+    if (prm.action === 'history') {
+      const lim = Math.min(500, Number(prm.limit) || 150);
+      const last = a.h.getLastRow();
+      if (last < 2) return json_({ ok: true, items: [] });
+      const ini = Math.max(2, last - lim + 1);
+      const v = a.h.getRange(ini, 1, last - ini + 1, CAB_H.length).getValues().reverse();
+      return json_({ ok: true, items: v.map(function (r) {
+        return { at: r[0] instanceof Date ? r[0].getTime() : 0, c: String(r[1] || ''), n: String(r[2] || ''), g: grupo_(r[3]), a: String(r[4] || ''), q: r[5] === '' ? null : Number(r[5]), by: String(r[6] || '') };
+      }) });
+    }
+    const since = Number(prm.since) || 0;
+    const itens = lerProdutos_(a.p).filter(function (r) { return r.t > since; });
+    return json_({ ok: true, now: Date.now(), items: itens });
+  } catch (err) {
+    return json_({ ok: false, error: String(err) });
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(25000);
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const ops = Array.isArray(body.ops) ? body.ops.slice(0, 500) : [];
+    const por = String(body.by || '').slice(0, 40);
+    const a = abas_();
+    const lista = lerProdutos_(a.p);
+    const idx = {};
+    lista.forEach(function (r) { idx[r.c] = r; });
+    const agora = Date.now();
+    const hist = [];
+    const mudou = {};
+
+    ops.forEach(function (o) {
+      const quando = o.at ? new Date(Number(o.at)) : new Date();
+      if (o.op === 'zero') {
+        lista.forEach(function (r) { if (r.q) { r.q = 0; r.t = agora; r.by = por; mudou[r.c] = r; } });
+        hist.push([quando, '', '', '', 'Zerou a contagem', '', por]);
+        return;
+      }
+      const c = String(o.c || '').replace(/[^0-9A-Za-z\-_.]/g, '').slice(0, 64);
+      if (!c) return;
+      let r = idx[c];
+      if (!r) { r = { c: c, n: '', g: '', q: 0, by: por, t: agora }; idx[c] = r; lista.push(r); }
+      const nome = String(o.n || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const g = o.g === 'gen' || o.g === 'az' ? o.g : '';
+      let acao = '';
+      if (o.op === 'upsert') {
+        if (nome) r.n = nome;
+        if (g) r.g = g;
+        acao = 'Cadastro / nome';
+      } else if (o.op === 'name') {
+        if (r.n) return;           // não sobrescreve nome já cadastrado
+        r.n = nome; acao = 'Nome achado na internet';
+      } else if (o.op === 'inc') {
+        const d = Math.round(Number(o.d) || 0);
+        if (!d) return;
+        if (nome && !r.n) r.n = nome;
+        if (g && !r.g) r.g = g;
+        r.q = Math.max(0, r.q + d);
+        acao = d > 0 ? 'Bipou (+' + d + ')' : 'Retirou (' + d + ')';
+      } else if (o.op === 'setq') {
+        r.q = Math.max(0, Math.round(Number(o.q) || 0));
+        acao = 'Ajustou quantidade';
+      } else {
+        return;
+      }
+      r.t = agora; r.by = por; mudou[c] = r;
+      hist.push([quando, c, r.n, GRUPO_TXT[r.g] || '', acao, r.q, por]);
+    });
+
+    if (Object.keys(mudou).length) {
+      const linhas = lista.map(function (r) {
+        return [r.c, r.n, GRUPO_TXT[r.g] || '', r.q, r.t ? new Date(r.t) : '', r.by, r.t];
+      });
+      a.p.getRange(2, 1, linhas.length, CAB_P.length).setValues(linhas);
+    }
+    if (hist.length) {
+      a.h.getRange(a.h.getLastRow() + 1, 1, hist.length, CAB_H.length).setValues(hist);
+    }
+    return json_({ ok: true, now: agora, items: Object.keys(mudou).map(function (k) {
+      const r = mudou[k]; return { c: r.c, n: r.n, g: r.g, q: r.q, by: r.by, t: r.t };
+    }) });
+  } catch (err) {
+    return json_({ ok: false, error: String(err) });
+  } finally {
+    try { lock.releaseLock(); } catch (x) {}
+  }
+}
+
+/** Quando alguém edita a aba Produtos direto na planilha, o app recebe a mudança. */
+function onEdit(e) {
+  try {
+    const sh = e.range.getSheet();
+    if (sh.getName() !== ABA_PRODUTOS) return;
+    const r0 = e.range.getRow(), n = e.range.getNumRows();
+    if (r0 + n - 1 < 2 || e.range.getColumn() > 4) return;
+    const ini = Math.max(2, r0), qtd = r0 + n - ini, agora = Date.now();
+    const quando = [], ts = [];
+    for (let i = 0; i < qtd; i++) { quando.push([new Date(agora), 'Planilha']); ts.push([agora]); }
+    sh.getRange(ini, 5, qtd, 2).setValues(quando);
+    sh.getRange(ini, 7, qtd, 1).setValues(ts);
+  } catch (err) {}
+}
+
+/** Rode uma vez pelo editor (botão Executar) para criar as abas e autorizar. */
+function configurar() {
+  abas_();
+  SpreadsheetApp.getActive().toast('Bipador pronto. Agora implante como App da Web.');
+}
