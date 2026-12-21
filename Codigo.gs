@@ -8,6 +8,7 @@
  */
 const ABA_PRODUTOS = 'Produtos';
 const ABA_HISTORICO = 'Histórico';
+const ABA_CONFIG = 'Config';
 const CAB_P = ['Código', 'Nome', 'Grupo', 'Quantidade', 'Atualizado em', 'Por', 'ts'];
 const CAB_H = ['Data e hora', 'Código', 'Nome', 'Grupo', 'Ação', 'Quantidade', 'Por'];
 const GRUPO_TXT = { gen: 'Genérico', az: 'AZ' };
@@ -29,7 +30,39 @@ function abas_() {
     h.setFrozenRows(1);
     h.getRange('B:B').setNumberFormat('@');
   }
-  return { p: p, h: h };
+  let k = ss.getSheetByName(ABA_CONFIG);
+  if (!k) {
+    k = ss.insertSheet(ABA_CONFIG);
+    k.getRange('B1').setNumberFormat('@');
+    k.getRange(1, 1, 3, 1).setValues([['Senha do app'], ['Digite a senha na célula B1. O app só funciona depois disso.'], ['Trocar a senha desconecta todos os aparelhos.']]);
+  }
+  return { p: p, h: h, k: k };
+}
+
+/* ---------- senha ---------- */
+function senha_(k) { return String(k.getRange('B1').getDisplayValue() || '').trim(); }
+function chave_(senha) {
+  const props = PropertiesService.getScriptProperties();
+  let seg = props.getProperty('segredo');
+  if (!seg) { seg = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('segredo', seg); }
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('bipador|' + senha, seg));
+}
+/** Troca a senha por uma chave de acesso. Muitas tentativas erradas bloqueiam novas entradas por 10 minutos. */
+function entrar_(k, tentativa) {
+  const senha = senha_(k);
+  if (!senha) return { ok: false, senha: true, error: 'A senha ainda não foi definida na aba Config da planilha.' };
+  const cache = CacheService.getScriptCache();
+  const falhas = Number(cache.get('falhas')) || 0;
+  if (falhas >= 10) return { ok: false, senha: true, error: 'Muitas tentativas erradas. Aguarde 10 minutos.' };
+  if (String(tentativa || '').trim() !== senha) {
+    cache.put('falhas', String(falhas + 1), 600);
+    return { ok: false, senha: true, error: 'Senha incorreta.' };
+  }
+  return { ok: true, chave: chave_(senha) };
+}
+function autorizado_(k, chave) {
+  const senha = senha_(k);
+  return !!senha && !!chave && String(chave) === chave_(senha);
 }
 
 function grupo_(v) {
@@ -62,26 +95,19 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet(e) {
-  try {
-    const prm = (e && e.parameter) || {};
-    const a = abas_();
-    if (prm.action === 'history') {
-      const lim = Math.min(500, Number(prm.limit) || 150);
-      const last = a.h.getLastRow();
-      if (last < 2) return json_({ ok: true, items: [] });
-      const ini = Math.max(2, last - lim + 1);
-      const v = a.h.getRange(ini, 1, last - ini + 1, CAB_H.length).getValues().reverse();
-      return json_({ ok: true, items: v.map(function (r) {
-        return { at: r[0] instanceof Date ? r[0].getTime() : 0, c: String(r[1] || ''), n: String(r[2] || ''), g: grupo_(r[3]), a: String(r[4] || ''), q: r[5] === '' ? null : Number(r[5]), by: String(r[6] || '') };
-      }) });
-    }
-    const since = Number(prm.since) || 0;
-    const itens = lerProdutos_(a.p).filter(function (r) { return r.t > since; });
-    return json_({ ok: true, now: Date.now(), items: itens });
-  } catch (err) {
-    return json_({ ok: false, error: String(err) });
-  }
+function doGet() {
+  return json_({ ok: false, senha: true, error: 'Use o app Bipador.' });
+}
+
+function historico_(h, limite) {
+  const lim = Math.min(500, Number(limite) || 150);
+  const last = h.getLastRow();
+  if (last < 2) return { ok: true, items: [] };
+  const ini = Math.max(2, last - lim + 1);
+  const v = h.getRange(ini, 1, last - ini + 1, CAB_H.length).getValues().reverse();
+  return { ok: true, items: v.map(function (r) {
+    return { at: r[0] instanceof Date ? r[0].getTime() : 0, c: String(r[1] || ''), n: String(r[2] || ''), g: grupo_(r[3]), a: String(r[4] || ''), q: r[5] === '' ? null : Number(r[5]), by: String(r[6] || '') };
+  }) };
 }
 
 function doPost(e) {
@@ -89,13 +115,20 @@ function doPost(e) {
   try {
     lock.waitLock(25000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const a = abas_();
+    if (body.action === 'login') return json_(entrar_(a.k, body.senha));
+    if (!autorizado_(a.k, body.chave)) return json_({ ok: false, senha: true, error: 'Digite a senha.' });
+    if (body.action === 'history') return json_(historico_(a.h, body.limit));
+    if (body.action === 'list') {
+      const since = Number(body.since) || 0;
+      return json_({ ok: true, now: Date.now(), items: lerProdutos_(a.p).filter(function (r) { return r.t > since; }) });
+    }
     const ops = Array.isArray(body.ops) ? body.ops.slice(0, 500) : [];
     const por = texto_(body.by, 40);
     // Reenvio do mesmo lote (a internet caiu antes da resposta): não conta de novo.
     const lote = String(body.id || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 40);
     const cache = CacheService.getScriptCache();
     if (lote && cache.get('lote_' + lote)) return json_({ ok: true, repetido: true, now: Date.now(), items: [] });
-    const a = abas_();
     const lista = lerProdutos_(a.p);
     const idx = {};
     lista.forEach(function (r) { idx[r.c] = r; });

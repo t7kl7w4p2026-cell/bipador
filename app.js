@@ -77,6 +77,24 @@ function byName() { return LS.get('bp3.by', ''); }
 
 /* ---------- nuvem (Planilha Google via Apps Script) ---------- */
 const cfg = {url:'', sheet:''};
+let key = LS.get('bp3.key', '');
+async function call(body) {
+  const r = await fetch(cfg.url, {method:'POST', body:JSON.stringify({chave:key, ...body}), headers:{'Content-Type':'text/plain;charset=utf-8'}, redirect:'follow'});
+  const j = await r.json();
+  if (j && j.senha && body.action !== 'login') { key = ''; LS.set('bp3.key', ''); lock(); }
+  return j;
+}
+function lock() { if (running) stopCam(); closeSheet(); $('lock').hidden = false; document.body.classList.add('locked'); setTimeout(() => $('pin').focus(), 60); }
+$('lock').addEventListener('submit', async e => {
+  e.preventDefault(); const v = $('pin').value.trim(); if (!v) return;
+  $('pinGo').disabled = true; $('pinMsg').textContent = 'Conferindo…';
+  try {
+    const j = await call({action:'login', senha:v});
+    if (j.ok && j.chave) { key = j.chave; LS.set('bp3.key', key); $('lock').hidden = true; document.body.classList.remove('locked'); $('pinMsg').textContent = ''; $('pin').blur(); await flush(); await pull(true); }
+    else $('pinMsg').textContent = j.error || 'Senha incorreta.';
+  } catch (err) { $('pinMsg').textContent = 'Sem conexão. Confira a internet e tente de novo.'; }
+  $('pin').value = ''; $('pinGo').disabled = false;
+});
 let syncState = 'local', lastPull = 0, flushing = false, fT = 0, pullT = 0;
 function setSync(s) {
   syncState = s;
@@ -89,14 +107,13 @@ function setSync(s) {
 }
 function queueOp(op) { op.at = Date.now(); queue.push(op); save(); if (cfg.url) { setSync('saving'); clearTimeout(fT); fT = setTimeout(flush, 500); } }
 async function flush() {
-  if (!cfg.url || flushing || !queue.length) return;
+  if (!cfg.url || !key || flushing || !queue.length) return;
   flushing = true; setSync('saving');
   if (!inflight || inflight.n > queue.length) inflight = {id:Date.now().toString(36) + Math.random().toString(36).slice(2, 10), n:Math.min(200, queue.length)};
   LS.set('bp3.queue', queue); LS.set('bp3.inflight', inflight);
   const batch = queue.slice(0, inflight.n);
   try {
-    const r = await fetch(cfg.url, {method:'POST', body:JSON.stringify({id:inflight.id, by:byName(), ops:batch}), headers:{'Content-Type':'text/plain;charset=utf-8'}, redirect:'follow'});
-    const j = await r.json();
+    const j = await call({id:inflight.id, by:byName(), ops:batch});
     if (!j || !j.ok) throw new Error(j && j.error || 'erro');
     queue.splice(0, batch.length); inflight = null; LS.set('bp3.inflight', null); LS.set('bp3.queue', queue);
     applyServer(j.items || []);
@@ -108,11 +125,10 @@ async function flush() {
   } finally { flushing = false; }
 }
 async function pull(full) {
-  if (!cfg.url) return;
+  if (!cfg.url || !key) return;
   try {
     const since = full ? 0 : Math.max(0, lastPull - 5000);
-    const r = await fetch(cfg.url + '?action=list&since=' + since, {redirect:'follow'});
-    const j = await r.json();
+    const j = await call({action:'list', since});
     if (!j || !j.ok) throw new Error('erro');
     applyServer(j.items || []);
     lastPull = j.now || Date.now();
@@ -141,6 +157,7 @@ async function loadConfig() {
   if (cfg.sheet && /^https:\/\//.test(cfg.sheet)) { $('sheetLink').href = cfg.sheet; $('sheetLink').hidden = false; }
   setSync(cfg.url ? (queue.length ? 'saving' : 'ok') : 'local');
   if (cfg.url) {
+    if (!key) lock();
     await pull(true); flush();
     setInterval(() => { if (document.visibilityState === 'visible') pull(false); }, 20000);
     setInterval(() => { if (document.visibilityState === 'visible') pull(true); }, 300000);
@@ -211,7 +228,7 @@ function onRead(text) {
 let kb = '', kt = 0;
 addEventListener('keydown', e => {
   const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey || !$('sheet').hidden) return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey || !$('sheet').hidden || !$('lock').hidden) return;
   const now = Date.now(); if (now - kt > 120) kb = ''; kt = now;
   if (e.key === 'Enter') { if (kb.length >= 6) { e.preventDefault(); if (ui.tab !== 'scan') go('scan'); scan(kb); } kb = ''; return; }
   if (e.key.length === 1) kb += e.key;
@@ -390,7 +407,7 @@ async function renderHist() {
   $('histNote').textContent = 'Carregando o histórico da planilha…';
   if (!$('hist').innerHTML) $('hist').innerHTML = histHtml(logLocal.slice(0, 30));
   try {
-    const r = await fetch(cfg.url + '?action=history&limit=150', {redirect:'follow'}); const j = await r.json();
+    const j = await call({action:'history', limit:150});
     if (!j.ok) throw 0;
     $('histNote').textContent = 'Últimas ações de todos os aparelhos' + (queue.length ? ` (${queue.length} deste aparelho ainda enviando)` : '') + '.';
     $('hist').innerHTML = histHtml(j.items || []);

@@ -185,3 +185,14 @@ textarea{width:100%;min-height:92px;border-radius:14px;border:1.5px solid var(--
 .toast{position:fixed;left:50%;bottom:calc(var(--tab) + env(safe-area-inset-bottom) + 16px);transform:translate(-50%,20px);opacity:0;z-index:50;
   background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-size:14px;font-weight:700;max-width:calc(100% - 32px);transition:.2s;pointer-events:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* senha */
+.lock{position:fixed;inset:0;z-index:60;background:var(--bg);display:grid;align-content:center;justify-items:center;gap:12px;padding:24px;text-align:center}
+.lock .logo{width:64px;height:64px;border-radius:19px}.lock .logo svg{width:40px;height:40px}
+.lock h1{margin:4px 0 0;font-size:30px;font-weight:800;letter-spacing:-.02em}
+.lock p{margin:0;color:var(--mut);max-width:32ch}
+.lock input{width:min(100%,280px);min-height:60px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);text-align:center;font-size:24px;letter-spacing:.2em}
+.lock input::placeholder{letter-spacing:0;font-size:17px}
+.lock button{width:min(100%,280px);min-height:54px;font-size:17px}
+#pinMsg{min-height:24px;font-weight:700;color:var(--red)}
+body.locked{overflow:hidden}

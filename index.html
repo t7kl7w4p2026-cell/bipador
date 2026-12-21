@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -146,9 +146,18 @@
   <div class="grid2"><button type="button" id="sCancel">Depois</button><button type="submit" class="primary">Salvar</button></div>
 </form>
 
+<form class="lock" id="lock" autocomplete="off" hidden aria-label="Entrar no Bipador">
+  <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 6v12M8 6v12M11 6v12M14 6v12M17 6v12M20 6v12"/><path d="M3 12h18" class="lz"/></svg></span>
+  <h1>Bipador</h1>
+  <p>Digite a senha da equipe. Este aparelho vai lembrar dela.</p>
+  <input id="pin" type="password" inputmode="numeric" maxlength="40" aria-label="Senha" placeholder="Senha" enterkeyhint="go">
+  <button id="pinGo" type="submit" class="primary">Entrar</button>
+  <p id="pinMsg" role="status" aria-live="polite"></p>
+</form>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="html5-qrcode.min.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
